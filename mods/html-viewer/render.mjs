@@ -290,11 +290,15 @@ async function serve() {
       }
       await evaluate("document.fonts ? document.fonts.ready.then(() => true) : true");
       // Measured in a tiny viewport so a short page isn't padded to the window's height,
-      // then laid out at full height so any tile is a clip without another layout.
+      // then laid out in a viewport at most one tile tall and measured again, since
+      // lengths in vh follow the viewport. A viewport as tall as a long page makes
+      // macOS Chrome return some tiles white, so tiles are captured beyond it.
+      const measure = () => evaluate("Math.ceil(Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0))");
       await send("Emulation.setDeviceMetricsOverride", { width, height: 50, deviceScaleFactor: SCALE, mobile: false });
-      const full = await evaluate("Math.ceil(Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0))");
-      const height = Math.max(50, Math.min(MAX_HEIGHT, full));
-      await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: SCALE, mobile: false });
+      const first = Math.max(50, await measure());
+      await send("Emulation.setDeviceMetricsOverride", { width, height: Math.min(first, TILE), deviceScaleFactor: SCALE, mobile: false });
+      const full = Math.max(first, await measure());
+      const height = Math.min(MAX_HEIGHT, full);
       const meta = { ok: true, key, path, kind, width, height, clipped: full > MAX_HEIGHT, mermaid, tiles: tiles(height) };
       pages.set(key, { page, target: target.id, meta });
       while (pages.size > PAGES) {
@@ -311,7 +315,7 @@ async function serve() {
   async function tile(key, n) {
     const p = pages.get(key), t = p?.meta.tiles[n];
     if (!t) throw new Error("that page is no longer open");
-    const { data } = await p.page.send("Page.captureScreenshot", { format: "png", clip: { x: 0, y: t.y, width: p.meta.width, height: t.h, scale: 1 } });
+    const { data } = await p.page.send("Page.captureScreenshot", { format: "png", clip: { x: 0, y: t.y, width: p.meta.width, height: t.h, scale: 1 }, captureBeyondViewport: true });
     return Buffer.from(data, "base64");
   }
 
